@@ -5,6 +5,7 @@
 """Classes and methods for reading, analyzing, manipulating, and writing DNA and protein sequences"""
 
 # Standard library
+import gzip
 import copy
 import itertools
 import math
@@ -226,7 +227,7 @@ class Const(object):
 class Sequence(object):
     """Baseclass for sequence classes"""
 
-    def __init__(self, name, seq, annotation, comments, check_alphabet, degap):
+    def __init__(self, name, seq, annotation, comments, check_alphabet, degap, qual=None):  #added qual for fastq files
 
         # NOTE: additional fields can be added later (e.g., feature list, etc.)
         self.name = name
@@ -235,6 +236,7 @@ class Sequence(object):
         self.comments = comments
         self.check_alphabet = check_alphabet
         self.degap = degap
+        self.qual = qual            #added for fastq files
 
         # If requested: remove gap characters
         if self.degap:
@@ -3242,10 +3244,13 @@ class Seqfile_reader(object):
             data = sys.stdin.read()
             self.seqfile = StringIO(data)
 
-        # Regular file
+        # Updated else block to handle fastq files
         else:
             self.filename = filename
-            self.seqfile = open(self.filename, "r")
+            if str(filename).endswith(".gz"):
+                self.seqfile = gzip.open(self.filename, "rt") # Open as gzipped text
+            else:
+                self.seqfile = open(self.filename, "r")
 
         self.seqtype = seqtype
         self.check_alphabet = check_alphabet
@@ -4091,7 +4096,7 @@ class Seqfile(object):
 
         known_handles = {"raw": Rawfilehandle, "tab": Tabfilehandle, "fasta": Fastafilehandle,
                    "nexus": Nexusfilehandle, "phylip": Phylipfilehandle, "clustal": Clustalfilehandle,
-                    "genbank": Genbankfilehandle, "how": Howfilehandle, "stockholm": Stockholmfilehandle}
+                    "genbank": Genbankfilehandle, "how": Howfilehandle, "stockholm": Stockholmfilehandle, "fastq": Fastqfilehandle} #added fastq for exercise
 
         # Return requested handle if among known formats
         if filetype in known_handles:
@@ -4111,12 +4116,18 @@ class Seqfile(object):
                 filename = stdinfile
                 nameishandle = True
             else:
-                tempfile = open(filename)
+                # Use gzip here too so it can read the first line for detection
+                if str(filename).endswith(".gz"):                       #for fastq files
+                    tempfile = gzip.open(filename, "rt")
+                else:
+                    tempfile = open(filename)
                 firstline = tempfile.readline()
                 tempfile.close()
             
             if firstline.startswith(">"):
                 filetype = "fasta"
+            elif firstline.startswith("@"):                             #updated for fastq files
+                filetype = "fastq"
             elif firstline.lower().startswith("#nexus"):
                 filetype = "nexus"
             elif firstline.lower().startswith("# stockholm"):
@@ -4141,6 +4152,29 @@ class Seqfile(object):
 
 #############################################################################################
 #############################################################################################
+
+#aAdded new class to be able to handle fastq fiels
+class Fastqfilehandle(Seqfile_reader):
+    """Reader class for FASTQ files"""
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line1 = self.seqfile.readline()
+        if not line1:
+            self.seqfile.close()
+            raise StopIteration
+        
+        header = line1.strip()[1:] # Remove '@'
+        seq = self.seqfile.readline().strip()
+        self.seqfile.readline()    # Skip '+' line
+        qual = self.seqfile.readline().strip()
+        
+        # Use existing makeseq logic to return the object
+        return self.makeseq(header, seq, annotation="", comments="", qual=qual)
+
+    ##################################################################################
+    ##################################################################################
 
 class vcf(object):
 
